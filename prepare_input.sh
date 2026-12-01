@@ -1,9 +1,21 @@
 #!/bin/bash
+set -Eeuo pipefail
 
-# Get path
-ROOT_DIR=/m/Dev/ADNI4_wFace/synb0/Synb0-DISCO
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+ROOT_DIR=${ROOT_DIR:-$SCRIPT_DIR}
 
-# Get inputs
+die() {
+    echo "Error: $*" >&2
+    exit 1
+}
+
+trap 'die "Caught signal or command failure"' ERR SIGINT SIGTERM
+
+if (( $# != 7)); then
+    echo "Usage: $0 B0_D T1 T1_ATLAS T1_ATLAS_2_5 INIT_REG INIT_REG_MAT RESULTS_DIR" >&2
+    exit 1
+fi
+
 B0_D_PATH=$1
 T1_PATH=$2
 T1_ATLAS_PATH=$3
@@ -12,66 +24,61 @@ INIT_REG_PATH=$5
 INIT_REG_MAT_PATH=$6
 RESULTS_PATH=$7
 
-echo -------
-echo INPUTS:
-echo Distorted b0 path: $B0_D_PATH
-echo T1 path: $T1_PATH
-echo T1 atlas path: $T1_ATLAS_PATH
-echo T1 2.5 iso atlas path: $T1_ATLAS_2_5_PATH
-echo Results path: $RESULTS_PATH
-echo Initial registration path: $INIT_REG_PATH
-echo Initial registration transform path: $INIT_REG_MAT_PATH
+printf 'Inputs:\n  Distorted b0: %s\n  T1: %s\n  T1 atlas: %s\n  2.5mm atlas: %s\n  Initial registration image: %s\n  Initial registration transform: %s\n  Results: %s\n' \
+    "$B0_D_PATH" "$T1_PATH" "$T1_ATLAS_PATH" "$T1_ATLAS_2_5_PATH" \
+    "$INIT_REG_PATH" "$INIT_REG_MAT_PATH" "$RESULTS_PATH"
 
-# Make results directory
-echo -------
-echo Making results directory...
-mkdir -p $RESULTS_PATH
+for required_file in "$B0_D_PATH" "$T1_PATH" "$T1_ATLAS_PATH" "$T1_ATLAS_2_5_PATH" "$INIT_REG_PATH" "$INIT_REG_MAT_PATH"; do
+    [[ -f "$required_file" ]] || die "Required file not found: $required_file"
+done
 
-# Normalize T1 
-# using whole-head T1
-echo -------
-echo Normalizing T1
-T1_N3_PATH=$RESULTS_PATH/T1_N3.nii.gz
-T1_NORM_PATH=$RESULTS_PATH/T1_norm.nii.gz
-NORM_SCRPT=$ROOT_DIR/normalize_T1.sh
-NORMALIZE_CMD="$NORM_SCRPT $T1_PATH $T1_N3_PATH $T1_NORM_PATH"
-echo $NORMALIZE_CMD
-eval $NORMALIZE_CMD
+mkdir -p "$RESULTS_PATH"
 
-# Convert FSL transform (initial linear M0-to-T1 registration) to ANTS transform
-echo -------
-echo converting FSL transform to ANTS transform
-INIT_REG_MAT_ANTS_PATH=$RESULTS_PATH/M0_to_T1_rigid_init_ANTS.txt
-#C3D_TOOL_PATH=/opt/itk-snap/c3d_affine_tool
-C3D_TOOL_PATH=/m/Dev/ADNI4_wFace/synb0/extra/c3d_affine_tool
-C3D_CMD="$C3D_TOOL_PATH -ref $T1_PATH -src $B0_D_PATH $INIT_REG_MAT_PATH -fsl2ras -oitk $INIT_REG_MAT_ANTS_PATH"
-echo $C3D_CMD
-eval $C3D_CMD
+for command_name in mri_convert mri_nu_correct.mni mri_normalize c3d_affine_tool antsRegistrationSyNQuick.sh antsApplyTransforms; do
+    command -v "$command_name" >/dev/null 2>&1 || die "Required command not found: $command_name"
+done
 
+# Normalize T1 using the whole-head T1.
+echo 'Normalizing T1'
+T1_N3_PATH="$RESULTS_PATH/T1_N3.nii.gz"
+T1_NORM_PATH="$RESULTS_PATH/T1_norm.nii.gz"
+"$ROOT_DIR/normalize_T1.sh" "$T1_PATH" "$T1_N3_PATH" "$T1_NORM_PATH"
 
-# ANTs register T1 to atlas 
-# this uses input T1 and 1mm MNI atlas, then uses the transform later to register/warp the normalized T1 to the 2.5mm MNI atlas.
-# that transform is also used to register/warp the distorted M0 to the 2.5mm MNI atlas.
-echo -------
-echo ANTS syn registration
-ANTS_OUT=$RESULTS_PATH/ANTS
-ANTS_CMD="antsRegistrationSyNQuick.sh -d 3 -f $T1_ATLAS_PATH -m $T1_PATH -o $ANTS_OUT"
-echo $ANTS_CMD
-eval $ANTS_CMD
+# Convert the FSL initial M0-to-T1 transform to ANTs format.
+echo 'Converting FSL transform to ANTs format'
+INIT_REG_MAT_ANTS_PATH="$RESULTS_PATH/M0_to_T1_rigid_init_ANTS.txt"
+c3d_affine_tool \
+    -ref "$T1_PATH" \
+    -src "$B0_D_PATH" \
+    "$INIT_REG_MAT_PATH" \
+    -fsl2ras \
+    -oitk "$INIT_REG_MAT_ANTS_PATH"
 
-# Apply linear transform to normalized T1 to get it into atlas space
-echo -------
-echo Apply linear transform to T1
-T1_NORM_LIN_ATLAS_2_5_PATH=$RESULTS_PATH/T1_norm_lin_atlas_2_5.nii.gz
-APPLYTRANSFORM_CMD="antsApplyTransforms -d 3 -i $T1_NORM_PATH -r $T1_ATLAS_2_5_PATH -n BSpline -t "$ANTS_OUT"0GenericAffine.mat -o $T1_NORM_LIN_ATLAS_2_5_PATH"
-echo $APPLYTRANSFORM_CMD
-eval $APPLYTRANSFORM_CMD
+# Register T1 to atlas space.
+echo 'Running ANTs T1-to-atlas registration'
+ANTS_OUT="$RESULTS_PATH/ANTS"
+antsRegistrationSyNQuick.sh -d 3 -f "$T1_ATLAS_PATH" -m "$T1_PATH" -o "$ANTS_OUT"
 
-# Apply linear transform to distorted b0 to get it into atlas space
-echo -------
-echo Apply linear transform to distorted b0
-B0_D_LIN_ATLAS_2_5_PATH=$RESULTS_PATH/b0_d_lin_atlas_2_5.nii.gz
-APPLYTRANSFORM_CMD="antsApplyTransforms -d 3 -i $B0_D_PATH -r $T1_ATLAS_2_5_PATH -n BSpline -t "$ANTS_OUT"0GenericAffine.mat -t $INIT_REG_MAT_ANTS_PATH -o $B0_D_LIN_ATLAS_2_5_PATH"
-echo $APPLYTRANSFORM_CMD
-eval $APPLYTRANSFORM_CMD
+AFFINE_PATH="${ANTS_OUT}0GenericAffine.mat"
+[[ -f "$AFFINE_PATH" ]] || die "ANTs affine output not found: $AFFINE_PATH"
 
+# Apply the linear transform to normalized T1.
+echo 'Applying linear transform to T1'
+T1_NORM_LIN_ATLAS_2_5_PATH="$RESULTS_PATH/T1_norm_lin_atlas_2_5.nii.gz"
+antsApplyTransforms -d 3 \
+    -i "$T1_NORM_PATH" \
+    -r "$T1_ATLAS_2_5_PATH" \
+    -n BSpline \
+    -t "$AFFINE_PATH" \
+    -o "$T1_NORM_LIN_ATLAS_2_5_PATH"
+
+# Apply the linear transform to distorted b0.
+echo 'Applying linear transform to distorted b0'
+B0_D_LIN_ATLAS_2_5_PATH="$RESULTS_PATH/b0_d_lin_atlas_2_5.nii.gz"
+antsApplyTransforms -d 3 \
+    -i "$B0_D_PATH" \
+    -r "$T1_ATLAS_2_5_PATH" \
+    -n BSpline \
+    -t "$AFFINE_PATH" \
+    -t "$INIT_REG_MAT_ANTS_PATH" \
+    -o "$B0_D_LIN_ATLAS_2_5_PATH"

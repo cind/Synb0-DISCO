@@ -1,55 +1,41 @@
 #!/bin/bash
+set -Eeuo pipefail
 
-# Get inputs
+JOB_PATH=
+cleanup() {
+    if [[ -n "${JOB_PATH:-}" && -d "$JOB_PATH" ]]; then
+        rm -rf -- "$JOB_PATH"
+    fi
+}
+trap cleanup EXIT
+trap 'echo "Error: caught signal or command failure" >&2' ERR SIGINT SIGTERM
+
+if (( $# != 3)); then
+    echo "Usage: $0 T1_INPUT T1_N3_OUTPUT T1_NORMALIZED_OUTPUT" >&2
+    exit 1
+fi
+
 T1_PATH=$1
 T1_N3_PATH=$2
 T1_NORM_PATH=$3
 
-echo -------
-echo INPUTS:
-echo T1 path: $T1_PATH
-echo T1 N3 path: $T1_N3_PATH
-echo T1 normalized path: $T1_NORM_PATH
+[[ -f "$T1_PATH" ]] || { echo "T1 input not found: $T1_PATH" >&2; exit 1; }
+mkdir -p "$(dirname -- "$T1_N3_PATH")"
+mkdir -p "$(dirname -- "$T1_NORM_PATH")"
 
-# Create temporary job directory
+for command_name in mri_convert mri_nu_correct.mni mri_normalize; do
+    command -v "$command_name" >/dev/null 2>&1 || { echo "Required command not found: $command_name" >&2; exit 1; }
+done
+
+printf 'T1 normalization inputs:\n  T1: %s\n  N3 output: %s\n  Normalized output: %s\n' \
+    "$T1_PATH" "$T1_N3_PATH" "$T1_NORM_PATH"
+
 JOB_PATH=$(mktemp -d)
-echo -------
-echo Job directory path: $JOB_PATH
+echo "Job directory: $JOB_PATH"
 
-# Copy T1 to job directory
-cp $T1_PATH $JOB_PATH/T1.nii.gz
-
-# mri convert
-echo -------
-MRI_CONVERT_CMD="mri_convert $JOB_PATH/T1.nii.gz $JOB_PATH/T1.mgz"
-echo $MRI_CONVERT_CMD
-eval $MRI_CONVERT_CMD
-
-# Do N3 correction
-echo -------
-N4_CMD="mri_nu_correct.mni --i $JOB_PATH/T1.mgz --o $JOB_PATH/T1_N3.mgz --n 2"
-echo $N4_CMD
-eval $N4_CMD
-
-# mri convert
-echo -------
-MRI_CONVERT_CMD="mri_convert $JOB_PATH/T1_N3.mgz $T1_N3_PATH"
-echo $MRI_CONVERT_CMD
-eval $MRI_CONVERT_CMD
-
-# Run freesurfers's mri normalize command
-echo -------
-MRI_NORMALIZE_CMD="mri_normalize -g 1 -mprage $JOB_PATH/T1_N3.mgz $JOB_PATH/T1_norm.mgz"
-echo $MRI_NORMALIZE_CMD
-eval $MRI_NORMALIZE_CMD
-
-# mri convert
-echo -------
-MRI_CONVERT_CMD="mri_convert $JOB_PATH/T1_norm.mgz $T1_NORM_PATH"
-echo $MRI_CONVERT_CMD
-eval $MRI_CONVERT_CMD
-
-# Delete job directory
-echo -------
-echo Removing job directory...
-rm -rf $JOB_PATH
+cp -- "$T1_PATH" "$JOB_PATH/T1.nii.gz"
+mri_convert "$JOB_PATH/T1.nii.gz" "$JOB_PATH/T1.mgz"
+mri_nu_correct.mni --i "$JOB_PATH/T1.mgz" --o "$JOB_PATH/T1_N3.mgz" --n 2
+mri_convert "$JOB_PATH/T1_N3.mgz" "$T1_N3_PATH"
+mri_normalize -g 1 -mprage "$JOB_PATH/T1_N3.mgz" "$JOB_PATH/T1_norm.mgz"
+mri_convert "$JOB_PATH/T1_norm.mgz" "$T1_NORM_PATH"
