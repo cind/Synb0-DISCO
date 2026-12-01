@@ -1,6 +1,7 @@
 #!/bin/bash
 
-/opt/python/3.9.13/bin/python3.9 -m venv venv
+# Alma 9 default Python is 3.9.x
+python -m venv venv
 source venv/bin/activate
 
 pip install -r requirements.txt
