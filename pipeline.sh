@@ -9,11 +9,13 @@ function die {
 trap die ERR SIGINT
 
 # Set paths for input/output
-ROOT_DIR=/m/Dev/ADNI4_wFace/synb0/Synb0-DISCO
+#ROOT_DIR=/m/Dev/ADNI4_wFace/synb0/Synb0-DISCO
+ROOT_DIR=/opt/Synb0-DISCO
 INPUTS=$1
 OUTPUTS=$2
-PIPELINE_DIR=/m/Researchers/Eliana/pipelines/pijp-qasl
-source $PIPELINE_DIR/venv/bin/activate
+#PIPELINE_DIR=/m/Researchers/Eliana/pipelines/pijp-qasl
+#source $PIPELINE_DIR/venv/bin/activate
+source $ROOT_DIR/venv/bin/activate
 
 # Set vars
 VENV=0
