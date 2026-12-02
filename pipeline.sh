@@ -16,15 +16,11 @@ source $ROOT_DIR/venv/bin/activate
 
 # Set vars
 VENV=0
-TOPUP=1
 MNI_T1_1_MM_FILE=$ROOT_DIR/atlases/mni_icbm152_t1_tal_nlin_asym_09c.nii.gz
 
 for arg in "$@"
 do
     case $arg in
-        -i|--notopup)
-            TOPUP=0
-	        ;;
     	-s|--stripped)
 	        MNI_T1_1_MM_FILE=$ROOT_DIR/atlases/mni_icbm152_t1_tal_nlin_asym_09c_mask.nii.gz
             ;;
@@ -79,13 +75,5 @@ antsApplyTransforms -d 3 -i $OUTPUTS/b0_u_lin_atlas_2_5.nii.gz -r $INPUTS/b0.nii
 echo Applying slight smoothing to distorted b0
 fslmaths $INPUTS/b0.nii.gz -s 1.15 $OUTPUTS/b0_d_smooth.nii.gz
 
-if [[ $TOPUP -eq 1 ]]; then
-    # Merge results and run through topup
-    echo Running topup
-    fslmerge -t $OUTPUTS/b0_all.nii.gz $OUTPUTS/b0_d_smooth.nii.gz $OUTPUTS/b0_u.nii.gz
-    topup -v --imain=$OUTPUTS/b0_all.nii.gz --datain=$INPUTS/acqparams.txt --config=$ROOT_DIR/synb0.cnf --iout=$OUTPUTS/b0_all_topup --out=$OUTPUTS/topup
-fi
-
-
 # Done
-echo FINISHED!!!
+echo SYNB0 FINISHED!!!
